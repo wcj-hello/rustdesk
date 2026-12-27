@@ -1,13 +1,37 @@
 import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_hbb/common/widgets/remote_input.dart';
+
+// One finger holds a virtual mouse button while the other moves the pointer.
+bool isSpecialHoldDragActive = false;
+
+class TwoFingerMotion {
+  Offset _pending = Offset.zero;
+  bool _pinching = false;
+  bool get pinching => _pinching;
+
+  void reset() {
+    _pending = Offset.zero;
+    _pinching = false;
+  }
+
+  Offset update(ScaleUpdateDetails details) {
+    // A pinch also moves the focal point. Don't turn that motion into wheel events.
+    if ((details.scale - 1).abs() > 0.03) _pinching = true;
+    if (pinching) return Offset.zero;
+    _pending += details.focalPointDelta;
+    final x = _pending.dx.abs() > 4 ? _pending.dx.sign : 0.0;
+    final y = _pending.dy.abs() > 4 ? _pending.dy.sign : 0.0;
+    _pending = Offset(x == 0 ? _pending.dx : 0, y == 0 ? _pending.dy : 0);
+    return Offset(x, y);
+  }
+}
 
 enum GestureState {
   none,
   oneFingerPan,
   twoFingerScale,
-  threeFingerVerticalDrag
+  threeFingerPan
 }
 
 class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
@@ -27,37 +51,50 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   GestureDragEndCallback? onOneFingerPanEnd;
   GestureDragCancelCallback? onOneFingerPanCancel;
 
-  // twoFingerScale : scale + pan event
+  // twoFingerScale : pinch or scroll
   GestureScaleStartCallback? onTwoFingerScaleStart;
   GestureScaleUpdateCallback? onTwoFingerScaleUpdate;
   GestureScaleEndCallback? onTwoFingerScaleEnd;
 
-  // threeFingerVerticalDrag
-  GestureDragStartCallback? onThreeFingerVerticalDragStart;
-  GestureDragUpdateCallback? onThreeFingerVerticalDragUpdate;
-  GestureDragEndCallback? onThreeFingerVerticalDragEnd;
+  // threeFingerPan
+  GestureDragStartCallback? onThreeFingerPanStart;
+  GestureDragUpdateCallback? onThreeFingerPanUpdate;
+  GestureDragEndCallback? onThreeFingerPanEnd;
 
   var _currentState = GestureState.none;
   Timer? _debounceTimer;
+  int? _pendingFingers;
 
   void _init() {
     debugPrint("CustomTouchGestureRecognizer init");
     // onStart = (d) {};
     onUpdate = (d) {
+      // Repeated moves must not restart the delay when a finger lifts.
+      if (_pendingFingers == d.pointerCount && _debounceTimer?.isActive == true) {
+        return;
+      }
+      _pendingFingers = null;
       _debounceTimer?.cancel();
       if (d.pointerCount == 1 && _currentState != GestureState.oneFingerPan) {
+        _pendingFingers = 1;
         onOneFingerStartDebounce(d);
       } else if (d.pointerCount == 2 &&
           _currentState != GestureState.twoFingerScale) {
+        _pendingFingers = 2;
         onTwoFingerStartDebounce(d);
       } else if (d.pointerCount == 3 &&
-          _currentState != GestureState.threeFingerVerticalDrag) {
-        _currentState = GestureState.threeFingerVerticalDrag;
-        if (onThreeFingerVerticalDragStart != null) {
-          onThreeFingerVerticalDragStart!(
+          _currentState != GestureState.threeFingerPan) {
+        _currentState = GestureState.threeFingerPan;
+        if (onThreeFingerPanStart != null) {
+          onThreeFingerPanStart!(
               DragStartDetails(globalPosition: d.localFocalPoint));
         }
-        debugPrint("start threeFingerScale");
+        debugPrint("start threeFingerPan");
+      }
+      // Do not dispatch the previous gesture while waiting for fewer fingers.
+      if ((_currentState == GestureState.threeFingerPan && d.pointerCount != 3) ||
+          (_currentState == GestureState.twoFingerScale && d.pointerCount != 2)) {
+        return;
       }
       if (_currentState != GestureState.none) {
         switch (_currentState) {
@@ -71,9 +108,9 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
               onTwoFingerScaleUpdate!(d);
             }
             break;
-          case GestureState.threeFingerVerticalDrag:
-            if (onThreeFingerVerticalDragUpdate != null) {
-              onThreeFingerVerticalDragUpdate!(_getDragUpdateDetails(d));
+          case GestureState.threeFingerPan:
+            if (onThreeFingerPanUpdate != null) {
+              onThreeFingerPanUpdate!(_getDragUpdateDetails(d));
             }
             break;
           default:
@@ -84,6 +121,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     };
     onEnd = (d) {
       debugPrint("ScaleGestureRecognizer onEnd");
+      _pendingFingers = null;
       _debounceTimer?.cancel();
       // end
       switch (_currentState) {
@@ -105,10 +143,10 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
             return;
           }
           break;
-        case GestureState.threeFingerVerticalDrag:
-          debugPrint("ThreeFingerState.vertical onEnd");
-          if (onThreeFingerVerticalDragEnd != null) {
-            onThreeFingerVerticalDragEnd!(_getDragEndDetails(d));
+        case GestureState.threeFingerPan:
+          debugPrint("ThreeFingerState.pan onEnd");
+          if (onThreeFingerPanEnd != null) {
+            onThreeFingerPanEnd!(_getDragEndDetails(d));
           }
           break;
         default:
@@ -120,8 +158,6 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     };
   }
 
-  // FIXME: This debounce logic is not working properly.
-  // If we move our finger very fast, we won't be able to detect the "oneFingerPan" event sometimes.
   void onOneFingerStartDebounce(ScaleUpdateDetails d) {
     start(ScaleUpdateDetails d) {
       _currentState = GestureState.oneFingerPan;
@@ -151,7 +187,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
       }
     }
 
-    if (_currentState == GestureState.threeFingerVerticalDrag) {
+    if (_currentState == GestureState.threeFingerPan) {
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
         start(d);
         debugPrint("debounce start twoFingerScale");
@@ -172,7 +208,14 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
       DragEndDetails(velocity: d.velocity);
 
   @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   void rejectGesture(int pointer) {
+    _debounceTimer?.cancel();
     super.rejectGesture(pointer);
     switch (_currentState) {
       case GestureState.oneFingerPan:
@@ -183,7 +226,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
       case GestureState.twoFingerScale:
         // Reset scale state if needed, currently self-contained
         break;
-      case GestureState.threeFingerVerticalDrag:
+      case GestureState.threeFingerPan:
         // Reset drag state if needed, currently self-contained
         break;
       default:
@@ -742,7 +785,7 @@ RawGestureDetector getMixinGestureDetector({
   GestureDragCancelCallback? onOneFingerPanCancel,
   GestureScaleUpdateCallback? onTwoFingerScaleUpdate,
   GestureScaleEndCallback? onTwoFingerScaleEnd,
-  GestureDragUpdateCallback? onThreeFingerVerticalDragUpdate,
+  GestureDragUpdateCallback? onThreeFingerPanUpdate,
 }) {
   return RawGestureDetector(
       child: child,
@@ -791,7 +834,7 @@ RawGestureDetector getMixinGestureDetector({
             ..onOneFingerPanCancel = onOneFingerPanCancel
             ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
             ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
-            ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate;
+            ..onThreeFingerPanUpdate = onThreeFingerPanUpdate;
         }),
       });
 }

@@ -1467,13 +1467,16 @@ class InputModel {
     await sendMouse('up', button);
   }
 
-  /// Send scroll event with scroll distance [y].
-  Future<void> scroll(int y) async {
+  Future<void> scroll(int y, {int x = 0}) async {
     if (isViewCamera) return;
     await bind.sessionSendMouse(
         sessionId: sessionId,
-        msg: json
-            .encode(modify({'id': id, 'type': 'wheel', 'y': y.toString()})));
+        msg: json.encode(modify({
+          'id': id,
+          'type': 'wheel',
+          if (x != 0) 'x': x.toString(),
+          'y': y.toString(),
+        })));
   }
 
   /// Reset key modifiers to false, including [shift], [ctrl], [alt] and [command].
@@ -1743,7 +1746,7 @@ class InputModel {
   void onPointerPanZoomUpdate(PointerPanZoomUpdateEvent e) {
     if (isViewOnly) return;
     if (isViewCamera) return;
-    if (peerPlatform != kPeerPlatformAndroid) {
+    if (!isMobile && peerPlatform != kPeerPlatformAndroid) {
       final scale = ((e.scale - _lastScale) * 1000).toInt();
       _lastScale = e.scale;
 
@@ -1785,6 +1788,8 @@ class InputModel {
       if (peerPlatform == kPeerPlatformAndroid) {
         handlePointerEvent('touch', kMouseEventTypePanUpdate,
             Offset(x.toDouble(), y.toDouble()));
+      } else if (isMobile) {
+        scroll(y, x: x);
       } else {
         if (isViewCamera) return;
         bind.sessionSendMouse(
@@ -1868,6 +1873,11 @@ class InputModel {
     if (isViewCamera) return;
     if (peerPlatform == kPeerPlatformAndroid) {
       handlePointerEvent('touch', kMouseEventTypePanEnd, e.position);
+      return;
+    }
+
+    if (isMobile) {
+      _trackpadLastDelta = Offset.zero;
       return;
     }
 

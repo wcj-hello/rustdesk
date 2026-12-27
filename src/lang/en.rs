@@ -74,6 +74,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Three-Finger vertically", "Three-finger vertically"),
         ("Mouse Wheel", "Mouse wheel"),
         ("Two-Finger Move", "Two-finger move"),
+        ("Three-Finger Move", "Three-finger move"),
         ("Canvas Move", "Canvas move"),
         ("Pinch to Zoom", "Pinch to zoom"),
         ("Canvas Zoom", "Canvas zoom"),

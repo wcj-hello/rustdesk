@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:get/get.dart';
@@ -77,6 +78,8 @@ class _GestureHelpState extends State<GestureHelp> {
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final space = 12.0;
+    final canScroll = widget.inputModel?.peerPlatform != kPeerPlatformAndroid &&
+        widget.inputModel?.isViewOnly != true;
     var width = size.width - 2 * space;
     final minWidth = 90;
     if (size.width > minWidth + 2 * space) {
@@ -296,15 +299,16 @@ class _GestureHelpState extends State<GestureHelp> {
                               GestureIcons.iconGestureFSwipeRight,
                               translate("One-Finger Move"),
                               translate("Mouse Drag")),
+                          if (canScroll)
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDrag,
+                                translate("Two-Finger Move"),
+                                translate("Mouse Wheel")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger vertically"),
-                              translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
-                              translate("Two-Finger Move"),
+                              translate("Three-Finger Move"),
                               translate("Canvas Move")),
                           GestureInfo(
                               width,
@@ -328,15 +332,16 @@ class _GestureHelpState extends State<GestureHelp> {
                               GestureIcons.iconGestureFSwipeRight,
                               translate("Double Tap & Move"),
                               translate("Mouse Drag")),
+                          if (canScroll)
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDrag,
+                                translate("Two-Finger Move"),
+                                translate("Mouse Wheel")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger vertically"),
-                              translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
-                              translate("Two-Finger Move"),
+                              translate("Three-Finger Move"),
                               translate("Canvas Move")),
                           GestureInfo(
                               width,

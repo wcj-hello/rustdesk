@@ -12,6 +12,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 
 import './gestures.dart';
+export './gestures.dart' show isSpecialHoldDragActive;
 
 class RawKeyFocusScope extends StatelessWidget {
   final FocusNode? focusNode;
@@ -51,10 +52,6 @@ class RawKeyFocusScope extends StatelessWidget {
   }
 }
 
-// For virtual mouse when using the mouse mode on mobile.
-// Special hold-drag mode: one finger holds a button (left/right button), another finger pans.
-// This flag is to override the scale gesture to a pan gesture.
-bool isSpecialHoldDragActive = false;
 // Cache the last focal point to calculate deltas in special hold-drag mode.
 Offset _lastSpecialHoldDragFocalPoint = Offset.zero;
 
@@ -91,6 +88,7 @@ class _RawTouchGestureDetectorRegionState
   // Timestamp of the last long press event.
   int _cacheLongPressPositionTs = 0;
   double _mouseScrollIntegral = 0; // mouse scroll speed controller
+  final _twoFingerMotion = TwoFingerMotion();
   double _scale = 1;
 
   // Workaround tap down event when two fingers are used to scale(mobile)
@@ -448,8 +446,9 @@ class _RawTouchGestureDetectorRegionState
     _touchModePanStarted = false;
   }
 
-  // scale + pan event
+  // Two-finger pinch or wheel scroll
   onTwoFingerScaleStart(ScaleStartDetails d) {
+    _twoFingerMotion.reset();
     _lastTapDownDetails = null;
     if (isNotTouchBasedDevice()) {
       return;
@@ -474,6 +473,19 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
 
+    if (isMobile &&
+        !ffiModel.isPeerAndroid &&
+        !widget.isCamera &&
+        !inputModel.isViewOnly) {
+      final wheel = _twoFingerMotion.update(d);
+      if (!_twoFingerMotion.pinching) {
+        if (wheel != Offset.zero) {
+          await inputModel.scroll(wheel.dy.toInt(), x: wheel.dx.toInt());
+        }
+        return;
+      }
+    }
+
     if (canvasLocked) return;
 
     if ((isDesktop || isWebDesktop)) {
@@ -492,12 +504,15 @@ class _RawTouchGestureDetectorRegionState
       // mobile
       ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
       _scale = d.scale;
-      ffi.canvasModel.panX(d.focalPointDelta.dx);
-      ffi.canvasModel.panY(d.focalPointDelta.dy);
+      if (!_twoFingerMotion.pinching) {
+        ffi.canvasModel.panX(d.focalPointDelta.dx);
+        ffi.canvasModel.panY(d.focalPointDelta.dy);
+      }
     }
   }
 
   onTwoFingerScaleEnd(ScaleEndDetails d) async {
+    _twoFingerMotion.reset();
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -518,18 +533,22 @@ class _RawTouchGestureDetectorRegionState
     }
   }
 
-  get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
-      ? null
-      : (d) {
-          _mouseScrollIntegral += d.delta.dy / 4;
-          if (_mouseScrollIntegral > 1) {
-            inputModel.scroll(1);
-            _mouseScrollIntegral = 0;
-          } else if (_mouseScrollIntegral < -1) {
-            inputModel.scroll(-1);
-            _mouseScrollIntegral = 0;
-          }
-        };
+  void onThreeFingerPanUpdate(DragUpdateDetails d) {
+    if (isMobile) {
+      if (canvasLocked || isSpecialHoldDragActive || isNotTouchBasedDevice()) {
+        return;
+      }
+      ffi.canvasModel.panX(d.delta.dx);
+      ffi.canvasModel.panY(d.delta.dy);
+      return;
+    }
+    if (ffiModel.isPeerAndroid) return;
+    _mouseScrollIntegral += d.delta.dy / 4;
+    if (_mouseScrollIntegral.abs() > 1) {
+      inputModel.scroll(_mouseScrollIntegral.sign.toInt());
+      _mouseScrollIntegral = 0;
+    }
+  }
 
   makeGestures(BuildContext context) {
     return <Type, GestureRecognizerFactory>{
@@ -586,7 +605,7 @@ class _RawTouchGestureDetectorRegionState
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
           ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
-          ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate;
+          ..onThreeFingerPanUpdate = onThreeFingerPanUpdate;
       }),
     };
   }
