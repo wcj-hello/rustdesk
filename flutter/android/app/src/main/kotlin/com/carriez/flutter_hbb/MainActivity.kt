@@ -20,6 +20,8 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
@@ -56,6 +58,8 @@ class MainActivity : FlutterActivity() {
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
     private var mainService: MainService? = null
+    private var remoteWheel: RemoteMouseWheel? = null
+    private lateinit var wheelChannel: MethodChannel
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
         data class ExportFile(val source: File, val result: MethodChannel.Result) : PendingPicker()
@@ -91,6 +95,7 @@ class MainActivity : FlutterActivity() {
             channelTag
         )
         initFlutterChannel(flutterMethodChannel!!)
+        wheelChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "remote_mouse_wheel")
         thread {
             try {
                 setCodecInfo()
@@ -109,6 +114,23 @@ class MainActivity : FlutterActivity() {
                 mapOf("name" to "input", "value" to inputPer.toString())
             )
         }
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        remoteWheel?.observeMouse(event)
+        if (remoteWheel?.rightButton?.handle(event) { super.dispatchTouchEvent(it) } == true) return true
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val wheel = remoteWheel ?: return super.dispatchTouchEvent(event)
+        if (wheel.rightButton.handle(event) { super.dispatchTouchEvent(it) }) {
+            wheel.observeMouse(event)
+            return true
+        }
+        return wheel.handleTouch(event,
+            passTouch = { super.dispatchTouchEvent(it) },
+            sendScroll = { wheelChannel.invokeMethod("scroll", it) })
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -387,6 +409,25 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
 
+                }
+                "remote_mouse_wheel" -> {
+                    remoteWheel?.reset()
+                    remoteWheel = if (call.arguments == true) {
+                        val config = ViewConfiguration.get(this)
+                        val notch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            config.scaledVerticalScrollFactor
+                        } else {
+                            48f * resources.displayMetrics.density
+                        }
+                        RemoteMouseWheel(config.scaledTouchSlop, notch)
+                    } else null
+                    result.success(true)
+                }
+                "remote_mouse_wheel_stats" -> {
+                    result.success(remoteWheel?.let {
+                        listOf(if (it.sawMouse) 1 else 0, it.nativeScrolls, it.touchStarts, it.candidates,
+                            it.rightButton.presses, it.rightButton.releases)
+                    })
                 }
                 "get_scroll_factor" -> {
                     // What Flutter's AndroidTouchProcessor multiplies AXIS_VSCROLL by, in dp,

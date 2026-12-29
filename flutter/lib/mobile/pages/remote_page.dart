@@ -91,6 +91,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
+  static const _wheelChannel = MethodChannel('remote_mouse_wheel');
+  static const _wheelDiagnostics = bool.fromEnvironment('WHEEL_DIAGNOSTICS');
+  int _wheelSteps = 0;
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
@@ -159,6 +162,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // side effect of registering callbacks (inside toolbarControls) is
       // what we want here.
       if (mounted) {
+        if (isAndroid && !gFFI.ffiModel.isPeerMobile) {
+          _wheelChannel.setMethodCallHandler(_onAndroidWheel);
+          gFFI.invokeMethod('remote_mouse_wheel', true);
+        }
         toolbarControls(context, widget.id, gFFI);
         // Mobile has no DesktopTabController, so tab-switch shortcuts will
         // log a no-handler debug line if a user binds one.
@@ -184,8 +191,25 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _onAndroidWheel(MethodCall call) async {
+    if (call.method != 'scroll' ||
+        !mounted ||
+        gFFI.closed ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !inputModel.keyboardPerm ||
+        inputModel.isViewOnly ||
+        inputModel.isViewCamera) return;
+    final steps = call.arguments as int;
+    await inputModel.scroll(steps);
+    if (_wheelDiagnostics) _wheelSteps += steps.abs();
+  }
+
   @override
   Future<void> dispose() async {
+    if (isAndroid) {
+      _wheelChannel.setMethodCallHandler(null);
+      gFFI.invokeMethod('remote_mouse_wheel', false);
+    }
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
@@ -962,13 +986,38 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  Widget _withWheelStats(Widget help) {
+    if (!_wheelDiagnostics || !isAndroid || gFFI.ffiModel.isPeerMobile) {
+      return help;
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      FutureBuilder<List<dynamic>?>(
+        future: gFFI.invokeMethodWithResult<List<dynamic>>(
+            'remote_mouse_wheel_stats'),
+        builder: (_, snapshot) {
+          final stats = snapshot.data;
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const SizedBox.shrink();
+          }
+          if (stats == null) return const Text('滚轮识别未启用');
+          return Text(
+              '鼠标 ${stats[0]} · 原生滚轮 ${stats[1]} · 触摸 ${stats[2]}'
+              ' · 匹配 ${stats[3]} · 转发 $_wheelSteps\n'
+              '右键按下 ${stats[4]} · 松开 ${stats[5]}',
+              textAlign: TextAlign.center);
+        },
+      ),
+      help,
+    ]);
+  }
+
   /// aka changeTouchMode
   BottomAppBar getGestureHelp() {
     return BottomAppBar(
         child: SingleChildScrollView(
             controller: ScrollController(),
             padding: EdgeInsets.symmetric(vertical: 10),
-            child: GestureHelp(
+            child: _withWheelStats(GestureHelp(
               touchMode: gFFI.ffiModel.touchMode,
               onTouchModeChange: (t) {
                 gFFI.ffiModel.toggleTouchMode();
@@ -977,7 +1026,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               },
               virtualMouseMode: gFFI.ffiModel.virtualMouseMode,
               inputModel: gFFI.inputModel,
-            )));
+            ))));
   }
 
   // * Currently mobile does not enable map mode
