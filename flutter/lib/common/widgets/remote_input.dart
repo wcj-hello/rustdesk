@@ -448,7 +448,6 @@ class _RawTouchGestureDetectorRegionState
 
   // Two-finger pinch or wheel scroll
   onTwoFingerScaleStart(ScaleStartDetails d) {
-    _twoFingerMotion.reset();
     _lastTapDownDetails = null;
     if (isNotTouchBasedDevice()) {
       return;
@@ -602,6 +601,7 @@ class _RawTouchGestureDetectorRegionState
           ..onOneFingerPanUpdate = onOneFingerPanUpdate
           ..onOneFingerPanEnd = onOneFingerPanEnd
           ..onOneFingerPanCancel = onOneFingerPanCancel
+          ..twoFingerMotion = isMobile ? _twoFingerMotion : null
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
           ..onTwoFingerScaleEnd = onTwoFingerScaleEnd

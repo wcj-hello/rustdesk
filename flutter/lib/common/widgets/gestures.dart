@@ -5,23 +5,54 @@ import 'package:flutter/widgets.dart';
 // One finger holds a virtual mouse button while the other moves the pointer.
 bool isSpecialHoldDragActive = false;
 
+enum _TwoFingerAction { pending, scroll, pinch }
+
 class TwoFingerMotion {
   Offset _pending = Offset.zero;
-  bool _pinching = false;
-  bool get pinching => _pinching;
+  var _action = _TwoFingerAction.pending;
+  bool get pinching => _action == _TwoFingerAction.pinch;
+  int? _firstPointer;
+  Offset _first = Offset.zero;
+  Offset _second = Offset.zero;
 
   void reset() {
     _pending = Offset.zero;
-    _pinching = false;
+    _action = _TwoFingerAction.pending;
+    _firstPointer = null;
+    _first = _second = Offset.zero;
+  }
+
+  void _track(PointerMoveEvent event) {
+    if (_action != _TwoFingerAction.pending) return;
+    _firstPointer ??= event.pointer;
+    if (event.pointer == _firstPointer) {
+      _first += event.delta;
+    } else {
+      _second += event.delta;
+    }
   }
 
   Offset update(ScaleUpdateDetails details) {
-    // A pinch also moves the focal point. Don't turn that motion into wheel events.
-    if ((details.scale - 1).abs() > 0.03) _pinching = true;
     if (pinching) return Offset.zero;
+    final firstUpdate = _pending == Offset.zero;
     _pending += details.focalPointDelta;
+    if (_action == _TwoFingerAction.pending) {
+      // Flutter reports each finger separately. A single move can look like
+      // a pinch until the other finger catches up.
+      if (_firstPointer != null &&
+          _second == Offset.zero &&
+          (firstUpdate || _first.distance < kTouchSlop)) {
+        return Offset.zero;
+      }
+      final together = _first.dx * _second.dx + _first.dy * _second.dy > 0;
+      if (!together && (details.scale - 1).abs() > 0.03) {
+        _action = _TwoFingerAction.pinch;
+        return Offset.zero;
+      }
+    }
     final x = _pending.dx.abs() > 4 ? _pending.dx.sign : 0.0;
     final y = _pending.dy.abs() > 4 ? _pending.dy.sign : 0.0;
+    if (x != 0 || y != 0) _action = _TwoFingerAction.scroll;
     _pending = Offset(x == 0 ? _pending.dx : 0, y == 0 ? _pending.dy : 0);
     return Offset(x, y);
   }
@@ -52,6 +83,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   GestureDragCancelCallback? onOneFingerPanCancel;
 
   // twoFingerScale : pinch or scroll
+  TwoFingerMotion? twoFingerMotion;
   GestureScaleStartCallback? onTwoFingerScaleStart;
   GestureScaleUpdateCallback? onTwoFingerScaleUpdate;
   GestureScaleEndCallback? onTwoFingerScaleEnd;
@@ -64,6 +96,16 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   var _currentState = GestureState.none;
   Timer? _debounceTimer;
   int? _pendingFingers;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      if (pointerCount == 2) twoFingerMotion?._track(event);
+    } else if (event is PointerDownEvent) {
+      twoFingerMotion?.reset();
+    }
+    super.handleEvent(event);
+  }
 
   void _init() {
     debugPrint("CustomTouchGestureRecognizer init");

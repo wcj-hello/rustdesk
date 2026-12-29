@@ -26,6 +26,63 @@ void main() {
     expect(pinch(1), const Offset(1, 1));
   });
 
+  test('finger spacing can drift during a vertical scroll', () {
+    final motion = TwoFingerMotion();
+    Offset drag(double scale) => motion.update(ScaleUpdateDetails(
+        pointerCount: 2, scale: scale, focalPointDelta: const Offset(0, 6)));
+
+    expect(drag(1), const Offset(0, 1));
+    expect(drag(1.06), const Offset(0, 1));
+    expect(motion.pinching, isFalse);
+  });
+
+  testWidgets('staggered horizontal moves scroll and a new pinch only zooms',
+      (tester) async {
+    final motion = TwoFingerMotion();
+    final wheels = <Offset>[];
+    var zoomed = false;
+    await tester.pumpWidget(RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        CustomTouchGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
+          () => CustomTouchGestureRecognizer(),
+          (gesture) {
+            gesture.twoFingerMotion = motion;
+            gesture.onTwoFingerScaleEnd = (_) => motion.reset();
+            gesture.onTwoFingerScaleUpdate = (d) {
+              final wheel = motion.update(d);
+              if (motion.pinching) zoomed = true;
+              if (wheel != Offset.zero) wheels.add(wheel);
+            };
+          },
+        ),
+      },
+      child: const SizedBox.expand(),
+    ));
+    Future<void> move(double left, double right) async {
+      final a = await tester.startGesture(const Offset(100, 100));
+      final b = await tester.startGesture(const Offset(200, 100));
+      await a.moveBy(Offset(left / 2, 0));
+      await a.moveBy(Offset(left / 2, 0));
+      await b.moveBy(Offset(right, 0));
+      await b.up();
+      await a.up();
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+
+    for (final direction in [-1.0, 1.0]) {
+      await move(12 * direction, 16 * direction);
+      expect(zoomed, isFalse);
+      expect(wheels, isNotEmpty);
+      expect(wheels, everyElement(Offset(direction, 0)));
+      wheels.clear();
+    }
+    await move(-20, 24);
+    expect(zoomed, isTrue);
+    expect(wheels, isEmpty);
+  });
+
   testWidgets(
       'a third finger switches from wheel to canvas without stray updates',
       (tester) async {
