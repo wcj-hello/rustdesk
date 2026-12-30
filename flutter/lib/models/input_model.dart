@@ -2045,13 +2045,32 @@ class InputModel {
     if (isDesktop || isWebDesktop) {
       return event.position;
     }
+    return _mobileCanvasPosition(event.localPosition);
+  }
+
+  Offset _mobileCanvasPosition(Offset position) {
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
     final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
     return Offset(
-      event.localPosition.dx - mediaData.padding.left,
-      event.localPosition.dy - mediaData.padding.top - adjustY,
+      position.dx - mediaData.padding.left,
+      position.dy - mediaData.padding.top - adjustY,
     );
+  }
+
+  bool positionAndroidRightButton(Offset position, {required bool dragging}) {
+    if (_relativeMouse.enabled.value) {
+      if (dragging) _relativeMouse.handleRelativeMouseMove(position);
+      return true;
+    }
+    final point = _mobileCanvasPosition(position);
+    if (!dragging && parent.target!.cursorModel.shouldBlock(point.dx, point.dy)) {
+      return false;
+    }
+    isPhysicalMouse.value = true;
+    return handleMouse(getMouseEventMove(), point,
+            moveCanvas: dragging, edgeScroll: dragging && useEdgeScroll) !=
+        null;
   }
 
   static Future<Rect?> fillRemoteCoordsAndGetCurFrame(

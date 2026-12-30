@@ -4,25 +4,31 @@ import android.os.Build
 import android.view.InputDevice
 import android.view.MotionEvent
 
-// Flutter ignores generic button events. Some mice also report the same click
-// as DOWN/UP, so forward the first edge of each kind only.
+// Some mice report both touch and generic button events for the same click.
+// Send each edge directly, without passing a second synthetic click to Flutter.
 internal class RemoteRightButton {
     private var pressedDevice: Int? = null
     private var releasedDevice: Int? = null
 
-    fun handle(event: MotionEvent, dispatch: (MotionEvent) -> Unit): Boolean {
+    fun release(send: (String, List<Double>?) -> Unit) {
+        releasedDevice = pressedDevice ?: return
+        pressedDevice = null
+        send("rightUp", null)
+    }
+
+    fun handle(event: MotionEvent, send: (String, List<Double>?) -> Unit): Boolean {
         if (event.pointerCount != 1) return false
         val action = event.actionMasked
         val device = event.deviceId
         val secondary = MotionEvent.BUTTON_SECONDARY
-        val mouse = event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
-        if (!mouse && !event.isFromSource(InputDevice.SOURCE_MOUSE) &&
-            !(event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
-                (event.buttonState == secondary || pressedDevice == device))) return false
         val generic = action == MotionEvent.ACTION_BUTTON_PRESS ||
             action == MotionEvent.ACTION_BUTTON_RELEASE
         val button = if (generic && Build.VERSION.SDK_INT >= 23) event.actionButton else 0
         if (button != 0 && button != secondary) return false
+        val mouse = event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
+            event.isFromSource(InputDevice.SOURCE_MOUSE)
+        if (!mouse && !(event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                (event.buttonState == secondary || button == secondary || pressedDevice == device))) return false
         val output = when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS -> {
                 releasedDevice = null
@@ -30,11 +36,16 @@ internal class RemoteRightButton {
                     !(button == secondary && event.buttonState == 0)) return false
                 if (pressedDevice == device) return true
                 pressedDevice = device
-                MotionEvent.ACTION_DOWN
+                "rightDown"
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (mouse || pressedDevice != device || event.buttonState != secondary) return false
-                MotionEvent.ACTION_MOVE
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> {
+                if (pressedDevice != device) return false
+                // A return to unpressed hover can be the only release signal.
+                if (mouse && event.buttonState == 0) {
+                    release(send)
+                    return action == MotionEvent.ACTION_MOVE
+                }
+                "rightMove"
             }
             MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (pressedDevice != device) {
@@ -42,30 +53,12 @@ internal class RemoteRightButton {
                     releasedDevice = null
                     return true
                 }
-                if (generic && button == 0 && event.buttonState and secondary != 0) return false
-                pressedDevice = null
-                releasedDevice = device
-                MotionEvent.ACTION_UP
+                release(send)
+                return true
             }
             else -> return false
         }
-        val buttons = if (output == MotionEvent.ACTION_UP) 0 else secondary
-        if (action == output && mouse && event.buttonState == buttons) return false
-        val pointer = MotionEvent.PointerProperties().apply {
-            event.getPointerProperties(0, this)
-            toolType = MotionEvent.TOOL_TYPE_MOUSE
-        }
-        val coords = MotionEvent.PointerCoords().apply { event.getPointerCoords(0, this) }
-        val normalized = MotionEvent.obtain(
-            event.downTime, event.eventTime, output, 1, arrayOf(pointer), arrayOf(coords),
-            event.metaState, buttons,
-            event.xPrecision, event.yPrecision, device, event.edgeFlags, InputDevice.SOURCE_MOUSE, event.flags
-        )
-        try {
-            dispatch(normalized)
-        } finally {
-            normalized.recycle()
-        }
+        send(output, listOf(event.x.toDouble(), event.y.toDouble()))
         return true
     }
 }

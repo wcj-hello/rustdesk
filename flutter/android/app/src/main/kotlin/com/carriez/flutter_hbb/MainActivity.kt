@@ -118,19 +118,24 @@ class MainActivity : FlutterActivity() {
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         remoteWheel?.observeMouse(event)
-        if (remoteWheel?.rightButton?.handle(event) { super.dispatchTouchEvent(it) } == true) return true
+        if (remoteWheel?.rightButton?.handle(event, wheelChannel::invokeMethod) == true) return true
         return super.dispatchGenericMotionEvent(event)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val wheel = remoteWheel ?: return super.dispatchTouchEvent(event)
-        if (wheel.rightButton.handle(event) { super.dispatchTouchEvent(it) }) {
+        if (wheel.rightButton.handle(event, wheelChannel::invokeMethod)) {
             wheel.observeMouse(event)
             return true
         }
         return wheel.handleTouch(event,
             passTouch = { super.dispatchTouchEvent(it) },
             sendScroll = { wheelChannel.invokeMethod("scroll", it) })
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) remoteWheel?.rightButton?.release(wheelChannel::invokeMethod)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -411,6 +416,7 @@ class MainActivity : FlutterActivity() {
 
                 }
                 "remote_mouse_wheel" -> {
+                    remoteWheel?.rightButton?.release(wheelChannel::invokeMethod)
                     remoteWheel?.reset()
                     remoteWheel = if (call.arguments == true) {
                         val config = ViewConfiguration.get(this)

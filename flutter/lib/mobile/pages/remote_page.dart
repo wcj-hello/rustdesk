@@ -92,6 +92,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   static const _wheelChannel = MethodChannel('remote_mouse_wheel');
+  Future<void>? _androidRightDown;
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
@@ -161,7 +162,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // what we want here.
       if (mounted) {
         if (isAndroid && !gFFI.ffiModel.isPeerMobile) {
-          _wheelChannel.setMethodCallHandler(_onAndroidWheel);
+          _wheelChannel.setMethodCallHandler(_onAndroidMouse);
           gFFI.invokeMethod('remote_mouse_wheel', true);
         }
         toolbarControls(context, widget.id, gFFI);
@@ -189,16 +190,37 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _onAndroidWheel(MethodCall call) async {
-    if (call.method != 'scroll' ||
-        !mounted ||
-        gFFI.closed ||
-        ModalRoute.of(context)?.isCurrent != true ||
+  Future<void> _onAndroidMouse(MethodCall call) async {
+    if (!mounted || gFFI.closed) return;
+    // A dialog or focus change must not strand a button already held on the peer.
+    if (call.method == 'rightUp') {
+      final down = _androidRightDown;
+      _androidRightDown = null;
+      if (down == null) return;
+      await down;
+      if (mounted && !gFFI.closed) await inputModel.tapUp(MouseButtons.right);
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true ||
         !inputModel.keyboardPerm ||
         inputModel.isViewOnly ||
-        inputModel.isViewCamera) return;
-    final steps = call.arguments as int;
-    await inputModel.scroll(steps);
+        inputModel.isViewCamera) {
+      return;
+    }
+    if (call.method == 'scroll') {
+      await inputModel.scroll(call.arguments as int);
+      return;
+    }
+    final dragging = _androidRightDown != null;
+    if (call.method != (dragging ? 'rightMove' : 'rightDown')) return;
+    final coords = call.arguments as List;
+    final position = Offset(coords[0] as double, coords[1] as double) /
+        View.of(context).devicePixelRatio;
+    final positioned =
+        inputModel.positionAndroidRightButton(position, dragging: dragging);
+    if (!dragging && positioned) {
+      _androidRightDown = inputModel.tapDown(MouseButtons.right);
+    }
   }
 
   @override

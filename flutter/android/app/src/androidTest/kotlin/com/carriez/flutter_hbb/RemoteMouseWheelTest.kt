@@ -8,7 +8,7 @@ class RemoteMouseWheelTest : TestCase() {
     private var wheel = RemoteMouseWheel(12, 128f)
     private val ticks = mutableListOf<Int>()
     private val touches = mutableListOf<Int>()
-    private val mouseEvents = mutableListOf<Pair<Int, Int>>()
+    private val mouseEvents = mutableListOf<Pair<String, List<Double>?>>()
 
     private fun input(
         action: Int, time: Long, y: Float, mouse: Boolean = false, buttons: Int = 0,
@@ -26,15 +26,10 @@ class RemoteMouseWheelTest : TestCase() {
             1, 0, if (mouse) InputDevice.SOURCE_MOUSE else InputDevice.SOURCE_TOUCHSCREEN, 0
         )
         try {
-            val capture: (MotionEvent) -> Unit = {
-                assertEquals(MotionEvent.TOOL_TYPE_MOUSE, it.getToolType(0))
-                mouseEvents.add(it.actionMasked to it.buttonState)
-            }
-            if (wheel.rightButton.handle(event, capture)) return true
+            if (wheel.rightButton.handle(event) { method, args -> mouseEvents.add(method to args) }) return true
             if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
                 return false
             }
-            if (mouse && action in MotionEvent.ACTION_DOWN..MotionEvent.ACTION_MOVE) capture(event)
             if (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_SCROLL) {
                 wheel.observeMouse(event)
                 return false
@@ -50,15 +45,13 @@ class RemoteMouseWheelTest : TestCase() {
     fun testShortRightClickFromButtonEventsAlone() {
         input(MotionEvent.ACTION_BUTTON_PRESS, 0, 200f, true, MotionEvent.BUTTON_SECONDARY)
         input(MotionEvent.ACTION_BUTTON_RELEASE, 12, 200f, true)
-        assertEquals(listOf(MotionEvent.ACTION_DOWN to MotionEvent.BUTTON_SECONDARY,
-            MotionEvent.ACTION_UP to 0), mouseEvents)
+        assertEquals(listOf("rightDown" to listOf(100.0, 200.0), "rightUp" to null), mouseEvents)
     }
 
     fun testSecondaryButtonReportedAsTouchDoesNotRequireLongPress() {
         assertTrue(input(MotionEvent.ACTION_DOWN, 0, 200f, buttons = MotionEvent.BUTTON_SECONDARY))
         assertTrue(input(MotionEvent.ACTION_UP, 18, 200f))
-        assertEquals(listOf(MotionEvent.ACTION_DOWN to MotionEvent.BUTTON_SECONDARY,
-            MotionEvent.ACTION_UP to 0), mouseEvents)
+        assertEquals(listOf("rightDown" to listOf(100.0, 200.0), "rightUp" to null), mouseEvents)
         assertTrue(touches.isEmpty())
     }
 
@@ -67,11 +60,29 @@ class RemoteMouseWheelTest : TestCase() {
         input(MotionEvent.ACTION_BUTTON_PRESS, 1, 200f, true, 2)
         input(MotionEvent.ACTION_MOVE, 9, 240f, true, 2)
         input(MotionEvent.ACTION_BUTTON_RELEASE, 20, 240f, true)
-        val expected = listOf(MotionEvent.ACTION_DOWN to 2, MotionEvent.ACTION_MOVE to 2,
-            MotionEvent.ACTION_UP to 0)
+        val expected = listOf("rightDown" to listOf(100.0, 200.0),
+            "rightMove" to listOf(100.0, 240.0), "rightUp" to null)
         assertEquals(expected, mouseEvents)
         input(MotionEvent.ACTION_UP, 5020, 240f, true)
         assertEquals(expected, mouseEvents)
+    }
+
+    fun testShortClickWithStaleButtonStateDoesNotWaitForTouchUp() {
+        assertTrue(input(MotionEvent.ACTION_DOWN, 0, 200f, true, 2))
+        assertTrue(input(MotionEvent.ACTION_BUTTON_PRESS, 1, 200f, true, 2))
+        assertTrue(input(MotionEvent.ACTION_BUTTON_RELEASE, 15, 200f, true, 2))
+        assertEquals(listOf("rightDown", "rightUp"), mouseEvents.map { it.first })
+        assertTrue(input(MotionEvent.ACTION_UP, 16, 200f, true))
+        assertEquals(2, mouseEvents.size)
+    }
+
+    fun testUnpressedHoverEndsRightClickWithoutAnUpEvent() {
+        assertTrue(input(MotionEvent.ACTION_DOWN, 0, 200f, true, 2))
+        assertFalse(input(MotionEvent.ACTION_HOVER_MOVE, 20, 200f, true))
+        assertTrue(input(MotionEvent.ACTION_DOWN, 25, 200f, true, 2))
+        assertTrue(input(MotionEvent.ACTION_UP, 40, 200f, true))
+        assertEquals(listOf("rightDown", "rightUp", "rightDown", "rightUp"),
+            mouseEvents.map { it.first })
     }
 
     fun testInjectedSwipeWithUnknownToolAndOffsetDoesNotDrag() {
