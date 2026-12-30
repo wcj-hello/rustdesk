@@ -52,6 +52,77 @@ void main() {
     expect(events, isEmpty);
   });
 
+  testWidgets('mouse mode keeps small movements after a double-tap drag starts',
+      (tester) async {
+    final deltas = <Offset>[];
+    await tester.pumpWidget(RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        HoldTapMoveGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
+          () => HoldTapMoveGestureRecognizer(),
+          (gesture) {
+            gesture.onHoldDragUpdate = (d) => deltas.add(d.delta);
+            gesture.onHoldDragEnd = (_) {};
+          },
+        ),
+      },
+      child: const SizedBox.expand(),
+    ));
+    const start = Offset(100, 100);
+    await tester.tapAt(start);
+    await tester.pump(kDoubleTapMinTime);
+    final finger = await tester.startGesture(start);
+    await tester.pump(kDoubleTapTimeout);
+    await finger.moveBy(const Offset(6, 0));
+    await finger.moveBy(const Offset(-2, 0));
+    await finger.up();
+    expect(deltas, [const Offset(6, 0), const Offset(-2, 0)]);
+  });
+
+  testWidgets('a held pair scrolls at the cursor until either finger lifts',
+      (tester) async {
+    final wheel = <Offset>[];
+    final canvas = <double>[];
+    await tester.pumpWidget(RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        CustomTouchGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
+          () => CustomTouchGestureRecognizer(),
+          (gesture) {
+            gesture.mobileGestures = true;
+            gesture.onTwoFingerScroll = wheel.add;
+            gesture.onTwoFingerScaleUpdate = (d) => canvas.add(d.scale);
+          },
+        ),
+      },
+      child: const SizedBox.expand(),
+    ));
+    for (final delta in [const Offset(0, 48), const Offset(-48, 0)]) {
+      final a = await tester.startGesture(const Offset(100, 100));
+      final b = await tester.startGesture(const Offset(200, 100));
+      await tester.pump(kDoubleTapTimeout);
+      await a.moveBy(delta);
+      await b.moveBy(delta);
+      await a.up();
+      await b.moveBy(delta);
+      await b.up();
+    }
+    expect(wheel, [const Offset(0, 4), const Offset(-4, 0)]);
+    expect(canvas, isEmpty);
+
+    final a = await tester.startGesture(const Offset(100, 100));
+    final b = await tester.startGesture(const Offset(200, 100));
+    await tester.pump(kDoubleTapTimeout);
+    await a.moveBy(const Offset(-25, 0));
+    await b.moveBy(const Offset(25, 0));
+    await b.up();
+    await a.up();
+    expect(canvas.last, greaterThan(1));
+    expect(wheel.length, 2);
+  });
+
   testWidgets('lifting either finger ends pan and zoom until all fingers lift',
       (tester) async {
     var canvas = Offset.zero;

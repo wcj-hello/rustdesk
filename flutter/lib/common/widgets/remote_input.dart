@@ -513,6 +513,11 @@ class _RawTouchGestureDetectorRegionState
     _touchModePanStarted = false;
   }
 
+  void onTwoFingerScroll(Offset wheel) {
+    if (!inputModel.keyboardPerm || inputModel.isViewOnly) return;
+    inputModel.scroll(wheel.dy.toInt(), x: wheel.dx.toInt());
+  }
+
   // Two-finger canvas pan and zoom
   onTwoFingerScaleStart(ScaleStartDetails d) {
     _lastTapDownDetails = null;
@@ -596,6 +601,11 @@ class _RawTouchGestureDetectorRegionState
   }
 
   makeGestures(BuildContext context) {
+    final holdToScroll = isMobile &&
+        !handleTouch &&
+        !ffiModel.isPeerAndroid &&
+        !widget.isCamera &&
+        !inputModel.relativeMouseMode.value;
     return <Type, GestureRecognizerFactory>{
       // Official
       TapGestureRecognizer:
@@ -613,15 +623,25 @@ class _RawTouchGestureDetectorRegionState
           ..onDoubleTapDown = onDoubleTapDown
           ..onDoubleTap = onDoubleTap;
       }),
-      LongPressGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-              () => LongPressGestureRecognizer(), (instance) {
-        instance
-          ..onLongPressDown = onLongPressDown
-          ..onLongPressUp = onLongPressUp
-          ..onLongPress = onLongPress
-          ..onLongPressMoveUpdate = onLongPressMoveUpdate;
-      }),
+      if (holdToScroll)
+        MouseModeLongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+                MouseModeLongPressGestureRecognizer>(
+          () => MouseModeLongPressGestureRecognizer(),
+          (instance) => instance
+            ..onLongPressDown = onLongPressDown
+            ..onLongPress = onLongPress,
+        )
+      else
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+          () => LongPressGestureRecognizer(),
+          (instance) => instance
+            ..onLongPressDown = onLongPressDown
+            ..onLongPressUp = onLongPressUp
+            ..onLongPress = onLongPress
+            ..onLongPressMoveUpdate = onLongPressMoveUpdate,
+        ),
       // Customized
       HoldTapMoveGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<HoldTapMoveGestureRecognizer>(
@@ -649,6 +669,7 @@ class _RawTouchGestureDetectorRegionState
           ..onOneFingerPanEnd = onOneFingerPanEnd
           ..onOneFingerPanCancel = onOneFingerPanCancel
           ..mobileGestures = isMobile
+          ..onTwoFingerScroll = holdToScroll ? onTwoFingerScroll : null
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
           ..onTwoFingerScaleEnd = onTwoFingerScaleEnd

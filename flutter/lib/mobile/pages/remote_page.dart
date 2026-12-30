@@ -92,7 +92,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   static const _wheelChannel = MethodChannel('remote_mouse_wheel');
-  Future<void>? _androidRightDown;
+  Future<void> _androidRightPending = Future.value();
+  bool _androidRightDown = false;
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
@@ -191,14 +192,26 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   Future<void> _onAndroidMouse(MethodCall call) async {
+    if (call.method == 'scroll') return _forwardAndroidMouse(call);
+    // MethodChannel handlers can overlap while the previous button write is pending.
+    final previous = _androidRightPending;
+    final done = Completer<void>();
+    _androidRightPending = done.future;
+    try {
+      await previous;
+      await _forwardAndroidMouse(call);
+    } finally {
+      done.complete();
+    }
+  }
+
+  Future<void> _forwardAndroidMouse(MethodCall call) async {
     if (!mounted || gFFI.closed) return;
     // A dialog or focus change must not strand a button already held on the peer.
     if (call.method == 'rightUp') {
-      final down = _androidRightDown;
-      _androidRightDown = null;
-      if (down == null) return;
-      await down;
-      if (mounted && !gFFI.closed) await inputModel.tapUp(MouseButtons.right);
+      if (!_androidRightDown) return;
+      _androidRightDown = false;
+      await inputModel.tapUp(MouseButtons.right);
       return;
     }
     if (ModalRoute.of(context)?.isCurrent != true ||
@@ -211,7 +224,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       await inputModel.scroll(call.arguments as int);
       return;
     }
-    final dragging = _androidRightDown != null;
+    final dragging = _androidRightDown;
     if (call.method != (dragging ? 'rightMove' : 'rightDown')) return;
     final coords = call.arguments as List;
     final position = Offset(coords[0] as double, coords[1] as double) /
@@ -219,7 +232,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final positioned =
         inputModel.positionAndroidRightButton(position, dragging: dragging);
     if (!dragging && positioned) {
-      _androidRightDown = inputModel.tapDown(MouseButtons.right);
+      await inputModel.tapDown(MouseButtons.right);
+      _androidRightDown = true;
     }
   }
 

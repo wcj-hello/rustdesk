@@ -25,6 +25,13 @@ class OneFingerScroll {
   }
 }
 
+class MouseModeLongPressGestureRecognizer extends LongPressGestureRecognizer {
+  // A second finger reserves the gesture for a tap, canvas motion or scrolling.
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      state == GestureRecognizerState.ready && super.isPointerAllowed(event);
+}
+
 enum GestureState {
   none,
   oneFingerPan,
@@ -51,6 +58,10 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
   // twoFingerScale
   bool mobileGestures = false;
+  ValueChanged<Offset>? onTwoFingerScroll;
+  Timer? _scrollHold;
+  final _heldDeltas = <int, Offset>{};
+  OneFingerScroll? _heldScroll;
   GestureScaleStartCallback? onTwoFingerScaleStart;
   GestureScaleUpdateCallback? onTwoFingerScaleUpdate;
   GestureScaleEndCallback? onTwoFingerScaleEnd;
@@ -66,6 +77,39 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   bool _changingContacts = false;
   bool _waitForRelease = false;
 
+  void _clearScrollHold() {
+    _scrollHold?.cancel();
+    _scrollHold = null;
+    _heldDeltas.clear();
+    _heldScroll = null;
+  }
+
+  bool _handleScrollHold(ScaleUpdateDetails d) {
+    if (_scrollHold == null) return false;
+    if (_scrollHold!.isActive || isSpecialHoldDragActive) {
+      _clearScrollHold();
+      return false;
+    }
+    if (_heldScroll == null) {
+      // Android reports the two moves separately. Wait for both directions
+      // before deciding whether the pair is scrolling or pinching.
+      if (_heldDeltas.length < 2 ||
+          _heldDeltas.values.any((delta) => delta.distance < kTouchSlop / 2)) {
+        return true;
+      }
+      final a = _heldDeltas.values.first;
+      final b = _heldDeltas.values.last;
+      if (a.dx * b.dx + a.dy * b.dy <= 0) {
+        _clearScrollHold();
+        return false;
+      }
+      _heldScroll = OneFingerScroll(d.localFocalPoint - (a + b) / 2);
+    }
+    final wheel = _heldScroll!.update(d.localFocalPoint);
+    if (wheel != Offset.zero) onTwoFingerScroll?.call(wheel);
+    return true;
+  }
+
   @override
   void handleEvent(PointerEvent event) {
     // Replacing a finger can shift Flutter's focal point without any drag.
@@ -79,6 +123,22 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     if (_changingContacts) {
       if (pointerCount == 0) _waitForRelease = false;
       if (pointerCount >= 2) _waitForRelease = true;
+      _clearScrollHold();
+      if (!_waitForRelease &&
+          pointerCount == 1 &&
+          event is PointerDownEvent &&
+          event.kind == PointerDeviceKind.touch &&
+          onTwoFingerScroll != null &&
+          !isSpecialHoldDragActive) {
+        _scrollHold = Timer(kDoubleTapTimeout, () {
+          resolve(GestureDisposition.accepted);
+        });
+      }
+    } else if (event is PointerMoveEvent &&
+        _scrollHold?.isActive == false &&
+        _heldScroll == null) {
+      _heldDeltas[event.pointer] =
+          (_heldDeltas[event.pointer] ?? Offset.zero) + event.localDelta;
     }
     try {
       super.handleEvent(event);
@@ -92,6 +152,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     // onStart = (d) {};
     onUpdate = (d) {
       if (_changingContacts || _waitForRelease) return;
+      if (d.pointerCount == 2 && _handleScrollHold(d)) return;
       // Repeated moves must not restart the delay when a finger lifts.
       if (_pendingFingers == d.pointerCount && _debounceTimer?.isActive == true) {
         return;
@@ -236,12 +297,14 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
   @override
   void dispose() {
+    _clearScrollHold();
     _debounceTimer?.cancel();
     super.dispose();
   }
 
   @override
   void rejectGesture(int pointer) {
+    _clearScrollHold();
     _debounceTimer?.cancel();
     super.rejectGesture(pointer);
     switch (_currentState) {
@@ -367,7 +430,7 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
         _registerSecondTap(tracker);
       }
     } else if (event is PointerMoveEvent) {
-      if ((requireHold && _isStart) ||
+      if (_isStart ||
           !tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
         if (_firstTap != null && _firstTap!.pointer == event.pointer) {
           // first tap move
