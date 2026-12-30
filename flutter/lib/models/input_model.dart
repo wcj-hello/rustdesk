@@ -2185,10 +2185,12 @@ class InputModel {
     return _androidScrollFactor;
   }
 
+  // On Android the first click can sync the cursor before any real mouse move.
   void refreshMousePos() => handleMouse({
         'buttons': 0,
         'type': _kMouseEventMove,
-      }, lastMousePos, edgeScroll: useEdgeScroll);
+      }, lastMousePos,
+          moveCanvas: !isAndroid, edgeScroll: !isAndroid && useEdgeScroll);
 
   void tryMoveEdgeOnExit(Offset pos) => handleMouse(
         {

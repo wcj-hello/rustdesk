@@ -67,6 +67,9 @@ void main() {
       await a.moveBy(Offset(left / 2, 0));
       await b.moveBy(Offset(right, 0));
       await b.up();
+      final beforeTap = wheels.length;
+      await tester.tapAt(const Offset(710, 410));
+      expect(wheels, hasLength(beforeTap));
       await a.up();
       await tester.pump(const Duration(milliseconds: 250));
     }
@@ -105,9 +108,10 @@ void main() {
     expect(updates, ['wheel', 'canvas', 'wheel']);
   });
 
-  testWidgets('real touch pointers pan the canvas with three fingers',
+  testWidgets('three fingers pan but lifting and tapping again does not',
       (tester) async {
     final motions = <int>[];
+    var canvas = Offset.zero;
     await tester.pumpWidget(RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: {
@@ -115,8 +119,12 @@ void main() {
             GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
           () => CustomTouchGestureRecognizer(),
           (gesture) {
+            gesture.twoFingerMotion = TwoFingerMotion();
             gesture.onTwoFingerScaleUpdate = (_) => motions.add(2);
-            gesture.onThreeFingerPanUpdate = (_) => motions.add(3);
+            gesture.onThreeFingerPanUpdate = (d) {
+              canvas += d.delta;
+              motions.add(3);
+            };
           },
         ),
       },
@@ -131,9 +139,14 @@ void main() {
     await c.moveBy(const Offset(70, 0));
     await b.moveBy(const Offset(70, 0));
     expect(motions.last, 3);
+    expect(canvas.dx, greaterThan(0));
+    final afterDrag = canvas;
     await c.up();
+    await tester.tapAt(const Offset(710, 410), pointer: 4);
     await b.up();
     await a.up();
+    await tester.tapAt(const Offset(620, 310), pointer: 5);
     await tester.pump(const Duration(milliseconds: 250));
+    expect(canvas, afterDrag);
   });
 }

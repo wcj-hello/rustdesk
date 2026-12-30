@@ -96,6 +96,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   var _currentState = GestureState.none;
   Timer? _debounceTimer;
   int? _pendingFingers;
+  bool _changingContacts = false;
 
   @override
   void handleEvent(PointerEvent event) {
@@ -104,13 +105,24 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     } else if (event is PointerDownEvent) {
       twoFingerMotion?.reset();
     }
-    super.handleEvent(event);
+    // Replacing a finger can shift Flutter's focal point without any drag.
+    // Let ScaleGestureRecognizer rebase and finish gestures, but ignore that delta.
+    _changingContacts = twoFingerMotion != null &&
+        (event is PointerDownEvent ||
+            event is PointerUpEvent ||
+            event is PointerCancelEvent);
+    try {
+      super.handleEvent(event);
+    } finally {
+      _changingContacts = false;
+    }
   }
 
   void _init() {
     debugPrint("CustomTouchGestureRecognizer init");
     // onStart = (d) {};
     onUpdate = (d) {
+      if (_changingContacts) return;
       // Repeated moves must not restart the delay when a finger lifts.
       if (_pendingFingers == d.pointerCount && _debounceTimer?.isActive == true) {
         return;

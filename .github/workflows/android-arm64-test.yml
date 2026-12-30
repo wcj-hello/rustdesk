@@ -41,7 +41,8 @@ jobs:
           set -euo pipefail
           base=8aacd074f86021360767b96f27a9507a35c97973
           git diff --quiet "$base" HEAD -- . ':(exclude).github/workflows/android-arm64-test.yml' \
-            ':(exclude)flutter/lib/**' ':(exclude)flutter/android/**' || {
+            ':(exclude)flutter/lib/**' ':(exclude)flutter/android/**' \
+            ':(exclude)flutter/test/remote_touch_gestures_test.dart' || {
             echo "::error::Native or bridge inputs changed. Rebuild the dependencies before using this workflow."
             exit 1
           }
