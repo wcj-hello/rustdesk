@@ -31,8 +31,6 @@ class GestureIcons {
       IconData(0xe68f, fontFamily: _family);
   static const IconData iconGestureFdoubleTap =
       IconData(0xe691, fontFamily: _family);
-  static const IconData iconGestureFThreeFingers =
-      IconData(0xe687, fontFamily: _family);
 }
 
 typedef OnTouchModeChange = void Function(bool);
@@ -296,19 +294,23 @@ class _GestureHelpState extends State<GestureHelp> {
                               translate("Right Mouse")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFSwipeRight,
-                              translate("One-Finger Move"),
+                              canScroll
+                                  ? GestureIcons.iconGestureFdoubleTap
+                                  : GestureIcons.iconGestureFSwipeRight,
+                              translate(canScroll
+                                  ? "Double Tap & Move"
+                                  : "One-Finger Move"),
                               translate("Mouse Drag")),
                           if (canScroll)
                             GestureInfo(
                                 width,
-                                GestureIcons.iconGestureFDrag,
-                                translate("Two-Finger Move"),
+                                GestureIcons.iconGestureFSwipeRight,
+                                translate("One-Finger Move"),
                                 translate("Mouse Wheel")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger Move"),
+                              GestureIcons.iconGestureFDrag,
+                              translate("Two-Finger Move"),
                               translate("Canvas Move")),
                           GestureInfo(
                               width,
@@ -332,16 +334,10 @@ class _GestureHelpState extends State<GestureHelp> {
                               GestureIcons.iconGestureFSwipeRight,
                               translate("Double Tap & Move"),
                               translate("Mouse Drag")),
-                          if (canScroll)
-                            GestureInfo(
-                                width,
-                                GestureIcons.iconGestureFDrag,
-                                translate("Two-Finger Move"),
-                                translate("Mouse Wheel")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger Move"),
+                              GestureIcons.iconGestureFDrag,
+                              translate("Two-Finger Move"),
                               translate("Canvas Move")),
                           GestureInfo(
                               width,

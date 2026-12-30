@@ -16,14 +16,6 @@ internal class RemoteMouseWheel(private val slop: Int, notch: Float) {
     private var hoverArrival = 0L
     private var down: MotionEvent? = null
     private var steps = 0
-    var sawMouse = false
-        private set
-    var nativeScrolls = 0
-        private set
-    var touchStarts = 0
-        private set
-    var candidates = 0
-        private set
 
     fun reset() {
         down?.recycle()
@@ -34,13 +26,11 @@ internal class RemoteMouseWheel(private val slop: Int, notch: Float) {
 
     fun observeMouse(event: MotionEvent) {
         if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
-            nativeScrolls++
             hoverTime = null
             return
         }
         if (down != null || !event.isFromSource(InputDevice.SOURCE_MOUSE) ||
             event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) return
-        sawMouse = true
         hoverTime = null
         if (event.buttonState == 0 && (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
                 event.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
@@ -64,7 +54,6 @@ internal class RemoteMouseWheel(private val slop: Int, notch: Float) {
         }
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
-            touchStarts++
             val hover = hoverTime
             reset()
             if (hover == null || event.pointerCount != 1 || event.buttonState != 0) {
@@ -81,7 +70,6 @@ internal class RemoteMouseWheel(private val slop: Int, notch: Float) {
             if (!atCursor && !(injected && SystemClock.uptimeMillis() - hoverArrival <= 40L)) {
                 return passTouch(event)
             }
-            candidates++
             down = MotionEvent.obtainNoHistory(event)
             return true
         }

@@ -9,10 +9,6 @@ import android.view.MotionEvent
 internal class RemoteRightButton {
     private var pressedDevice: Int? = null
     private var releasedDevice: Int? = null
-    var presses = 0
-        private set
-    var releases = 0
-        private set
 
     fun handle(event: MotionEvent, dispatch: (MotionEvent) -> Unit): Boolean {
         if (event.pointerCount != 1) return false
@@ -34,7 +30,6 @@ internal class RemoteRightButton {
                     !(button == secondary && event.buttonState == 0)) return false
                 if (pressedDevice == device) return true
                 pressedDevice = device
-                presses++
                 MotionEvent.ACTION_DOWN
             }
             MotionEvent.ACTION_MOVE -> {
@@ -50,7 +45,6 @@ internal class RemoteRightButton {
                 if (generic && button == 0 && event.buttonState and secondary != 0) return false
                 pressedDevice = null
                 releasedDevice = device
-                releases++
                 MotionEvent.ACTION_UP
             }
             else -> return false

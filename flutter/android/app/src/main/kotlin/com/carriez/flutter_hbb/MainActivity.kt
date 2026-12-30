@@ -423,12 +423,6 @@ class MainActivity : FlutterActivity() {
                     } else null
                     result.success(true)
                 }
-                "remote_mouse_wheel_stats" -> {
-                    result.success(remoteWheel?.let {
-                        listOf(if (it.sawMouse) 1 else 0, it.nativeScrolls, it.touchStarts, it.candidates,
-                            it.rightButton.presses, it.rightButton.releases)
-                    })
-                }
                 "get_scroll_factor" -> {
                     // What Flutter's AndroidTouchProcessor multiplies AXIS_VSCROLL by, in dp,
                     // which stays the same when the density changes under the running activity.

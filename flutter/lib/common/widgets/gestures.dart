@@ -5,56 +5,23 @@ import 'package:flutter/widgets.dart';
 // One finger holds a virtual mouse button while the other moves the pointer.
 bool isSpecialHoldDragActive = false;
 
-enum _TwoFingerAction { pending, scroll, pinch }
+class OneFingerScroll {
+  OneFingerScroll(this._origin);
 
-class TwoFingerMotion {
-  Offset _pending = Offset.zero;
-  var _action = _TwoFingerAction.pending;
-  bool get pinching => _action == _TwoFingerAction.pinch;
-  int? _firstPointer;
-  Offset _first = Offset.zero;
-  Offset _second = Offset.zero;
+  Offset _origin;
+  Axis? _axis;
 
-  void reset() {
-    _pending = Offset.zero;
-    _action = _TwoFingerAction.pending;
-    _firstPointer = null;
-    _first = _second = Offset.zero;
-  }
-
-  void _track(PointerMoveEvent event) {
-    if (_action != _TwoFingerAction.pending) return;
-    _firstPointer ??= event.pointer;
-    if (event.pointer == _firstPointer) {
-      _first += event.delta;
-    } else {
-      _second += event.delta;
-    }
-  }
-
-  Offset update(ScaleUpdateDetails details) {
-    if (pinching) return Offset.zero;
-    final firstUpdate = _pending == Offset.zero;
-    _pending += details.focalPointDelta;
-    if (_action == _TwoFingerAction.pending) {
-      // Flutter reports each finger separately. A single move can look like
-      // a pinch until the other finger catches up.
-      if (_firstPointer != null &&
-          _second == Offset.zero &&
-          (firstUpdate || _first.distance < kTouchSlop)) {
-        return Offset.zero;
-      }
-      final together = _first.dx * _second.dx + _first.dy * _second.dy > 0;
-      if (!together && (details.scale - 1).abs() > 0.03) {
-        _action = _TwoFingerAction.pinch;
-        return Offset.zero;
-      }
-    }
-    final x = _pending.dx.abs() > 4 ? _pending.dx.sign : 0.0;
-    final y = _pending.dy.abs() > 4 ? _pending.dy.sign : 0.0;
-    if (x != 0 || y != 0) _action = _TwoFingerAction.scroll;
-    _pending = Offset(x == 0 ? _pending.dx : 0, y == 0 ? _pending.dy : 0);
-    return Offset(x, y);
+  Offset update(Offset position) {
+    final delta = position - _origin;
+    const step = 12.0;
+    if (delta.dx.abs() < step && delta.dy.abs() < step) return Offset.zero;
+    _axis ??= delta.dx.abs() > delta.dy.abs() ? Axis.horizontal : Axis.vertical;
+    final horizontal = _axis == Axis.horizontal;
+    final ticks = ((horizontal ? delta.dx : delta.dy) / step).truncate();
+    final wheel =
+        horizontal ? Offset(ticks.toDouble(), 0) : Offset(0, ticks.toDouble());
+    _origin += wheel * step;
+    return wheel;
   }
 }
 
@@ -82,8 +49,8 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   GestureDragEndCallback? onOneFingerPanEnd;
   GestureDragCancelCallback? onOneFingerPanCancel;
 
-  // twoFingerScale : pinch or scroll
-  TwoFingerMotion? twoFingerMotion;
+  // twoFingerScale
+  bool mobileGestures = false;
   GestureScaleStartCallback? onTwoFingerScaleStart;
   GestureScaleUpdateCallback? onTwoFingerScaleUpdate;
   GestureScaleEndCallback? onTwoFingerScaleEnd;
@@ -97,20 +64,22 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
   Timer? _debounceTimer;
   int? _pendingFingers;
   bool _changingContacts = false;
+  bool _waitForRelease = false;
 
   @override
   void handleEvent(PointerEvent event) {
-    if (event is PointerMoveEvent) {
-      if (pointerCount == 2) twoFingerMotion?._track(event);
-    } else if (event is PointerDownEvent) {
-      twoFingerMotion?.reset();
-    }
     // Replacing a finger can shift Flutter's focal point without any drag.
     // Let ScaleGestureRecognizer rebase and finish gestures, but ignore that delta.
-    _changingContacts = twoFingerMotion != null &&
+    _changingContacts = mobileGestures &&
         (event is PointerDownEvent ||
             event is PointerUpEvent ||
             event is PointerCancelEvent);
+    // Before Flutter updates pointerCount, a change to an existing pair ends
+    // the gesture. Only a fresh first contact can start another one.
+    if (_changingContacts) {
+      if (pointerCount == 0) _waitForRelease = false;
+      if (pointerCount >= 2) _waitForRelease = true;
+    }
     try {
       super.handleEvent(event);
     } finally {
@@ -122,7 +91,7 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     debugPrint("CustomTouchGestureRecognizer init");
     // onStart = (d) {};
     onUpdate = (d) {
-      if (_changingContacts) return;
+      if (_changingContacts || _waitForRelease) return;
       // Repeated moves must not restart the delay when a finger lifts.
       if (_pendingFingers == d.pointerCount && _debounceTimer?.isActive == true) {
         return;
@@ -205,6 +174,10 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
           break;
         default:
           break;
+      }
+      if (mobileGestures) {
+        _currentState = GestureState.none;
+        return;
       }
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
         _currentState = GestureState.none;
@@ -304,6 +277,7 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
   GestureDragDownCallback? onHoldDragDown;
   GestureDragCancelCallback? onHoldDragCancel;
   GestureDragEndCallback? onHoldDragEnd;
+  bool requireHold = false;
 
   bool _isStart = false;
 
@@ -393,14 +367,18 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
         _registerSecondTap(tracker);
       }
     } else if (event is PointerMoveEvent) {
-      if (!tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
+      if ((requireHold && _isStart) ||
+          !tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
         if (_firstTap != null && _firstTap!.pointer == event.pointer) {
           // first tap move
           _reject(tracker);
         } else if (_secondTap != null && _secondTap!.pointer == event.pointer) {
-          // debugPrint("_secondTap move");
-          // second tap move
           if (!_isStart) {
+            // A swipe immediately after a tap is still a scroll in touch mode.
+            if (requireHold) {
+              _reject(tracker);
+              return;
+            }
             _resolve();
           }
           if (onHoldDragUpdate != null) {
@@ -437,10 +415,12 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
     _firstTap?.entry.resolve(GestureDisposition.accepted);
     _secondTap?.entry.resolve(GestureDisposition.accepted);
     _isStart = true;
-    // TODO start details
-    if (onHoldDragStart != null) {
+    final down = _lastPointerDownEvent;
+    if (onHoldDragStart != null && down != null) {
       onHoldDragStart!(DragStartDetails(
-        kind: _lastPointerDownEvent?.kind,
+        globalPosition: down.position,
+        localPosition: down.localPosition,
+        kind: down.kind,
       ));
     }
   }
@@ -518,7 +498,11 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
   }
 
   void _clearTrackers() {
-    _trackers.values.toList().forEach(_reject);
+    // Rejecting a contact calls _reset again. Detach the others first so
+    // three simultaneous contacts cannot reject the same pointer twice.
+    final remaining = _trackers.values.toList();
+    _trackers.clear();
+    remaining.forEach(_reject);
     assert(_trackers.isEmpty);
   }
 
